@@ -815,38 +815,38 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
     float exciter_mix = 0.0f;
     switch (profile) {
         case Profile::Music:
-            target_rel = {-1.0f, 1.0f, 1.2f, 1.2f, -2.4f, -3.5f};
-            base_db    = { 0.8f, 0.4f, -0.2f, -0.4f,  0.0f,  0.0f};
+            target_rel = {-0.5f, 1.2f, 1.2f, 1.0f, -3.0f, -4.2f};
+            base_db    = { 1.6f, 1.0f, 0.0f, -0.5f, -1.2f, -1.5f};
             adapt_strength = 0.14f;
-            min_db = -1.6f; max_db = 1.4f; max_hi_db = 0.4f;
-            low_trans = 0.16f;         // Natural, round bass pulse
+            min_db = -2.5f; max_db = 2.2f; max_hi_db = -0.3f;
+            low_trans = 0.18f;         // Deep, warm bass pulse
             hi_trans = 0.0f;           // Keep upper-band transients 100% natural
             side_guitar_lift = 1.0f;   // Keep midrange completely balanced
-            mid_punch_lift = 1.03f;
+            mid_punch_lift = 1.04f;
             exciter_mix = 0.0f;
             break;
         case Profile::Movie:
-            target_rel = {-0.8f, 0.8f, 1.4f, 2.4f, -2.2f, -3.6f};
-            base_db    = { 0.7f, 0.2f, -0.3f, 0.2f,  0.0f,  0.0f};
+            target_rel = {-0.4f, 1.0f, 1.2f, 2.0f, -2.6f, -4.0f};
+            base_db    = { 1.2f, 0.6f, -0.2f, 0.0f, -0.8f, -1.0f};
             adapt_strength = 0.15f;
-            min_db = -1.8f; max_db = 1.6f; max_hi_db = 0.5f;
-            low_trans = 0.12f;
+            min_db = -2.2f; max_db = 2.0f; max_hi_db = 0.0f;
+            low_trans = 0.14f;
             hi_trans = 0.0f;
             exciter_mix = 0.0f;
             break;
         case Profile::Speech:
             target_rel = {-6.0f, 0.5f, 0.5f, 2.5f, -1.5f, -4.5f};
-            base_db    = {-2.5f, 0.0f, -1.0f, 0.8f,  0.2f, -0.8f};
+            base_db    = {-2.5f, 0.0f, -1.0f, 0.6f,  0.0f, -1.0f};
             adapt_strength = 0.20f;
-            min_db = -3.0f; max_db = 1.8f; max_hi_db = 0.5f;
+            min_db = -3.0f; max_db = 1.8f; max_hi_db = 0.2f;
             break;
         case Profile::Game:
         default:
-            target_rel = {-1.0f, 0.8f, 1.4f, 2.2f, -2.2f, -3.4f};
-            base_db    = { 0.5f, 0.2f, -0.3f, 0.2f,  0.0f,  0.0f};
+            target_rel = {-0.6f, 1.0f, 1.2f, 1.8f, -2.6f, -3.8f};
+            base_db    = { 1.0f, 0.5f, -0.2f, 0.0f, -0.6f, -0.8f};
             adapt_strength = 0.15f;
-            min_db = -1.8f; max_db = 1.6f; max_hi_db = 0.5f;
-            low_trans = 0.14f;
+            min_db = -2.2f; max_db = 2.0f; max_hi_db = 0.0f;
+            low_trans = 0.15f;
             hi_trans = 0.0f;
             exciter_mix = 0.0f;
             break;
@@ -1276,7 +1276,8 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
 #endif
         if (profile_ != Profile::Speech) {
             // lfe_filter_ (120 Hz lowpass) extracts sub-bass cleanly in render_headphones.
-            const float lfe_scale = (profile_ == Profile::Movie) ? 0.16f : 0.14f;
+            const float lfe_scale = (profile_ == Profile::Music) ? 0.24f
+                                  : (profile_ == Profile::Movie ? 0.20f : 0.16f);
             for (int i = 0; i < kHop; ++i) {
                 lfe_[i] = (fl[i] + fr[i]) * lfe_scale;
             }
