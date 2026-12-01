@@ -66,20 +66,25 @@ enum class Eq { Neutral, Speech, Music, Metal, Rock, Jazz, Classical, Electronic
 constexpr const char* kNames[] = {
     "neutral", "speech", "music", "metal", "rock", "jazz", "classical", "electronic", "hiphop", "error"
 };
-// 5 contiguous musical bands: [Sub <100, Warmth 100-350, Mid 350-1800, Presence 1.8-5.2k, Air >5.2k]
-constexpr size_t kEqBands = 5;
-constexpr float kEqCutoffs[kEqBands - 1] = {100.0f, 350.0f, 1800.0f, 5200.0f};
+// 12-band cascaded minimum-phase parametric EQ (RBJ low-shelf + 10 peaking + high-shelf).
+// Zero crossover phase smear; extra resolution in 2-8 kHz keeps highs natural and smooth.
+constexpr size_t kEqBands = 12;
+constexpr float kEqFreqs[kEqBands] = {
+    32.0f, 64.0f, 125.0f, 250.0f, 500.0f, 1000.0f,
+    2000.0f, 3200.0f, 5000.0f, 8000.0f, 12000.0f, 16000.0f
+};
 constexpr float kCurves[][kEqBands] = {
-    { 0.0f,  0.0f,  0.0f,  0.0f,  0.0f}, // neutral
-    {-1.8f, -0.3f,  1.2f,  0.4f, -0.4f}, // speech: clear voice, no rumble or harsh sibilance
-    { 0.6f,  0.3f,  0.2f, -0.2f,  0.0f}, // music (pop/indie/other): warm & smooth
-    { 0.8f, -0.5f,  0.4f, -1.2f, -1.0f}, // metal: tight sub, clean low-mids, tame harsh guitars/cymbals
-    { 0.8f,  0.4f,  0.4f, -0.3f,  0.0f}, // rock: punchy bottom, full guitars, smooth top
-    { 0.4f,  0.5f,  0.3f, -0.2f,  0.4f}, // jazz: lush warmth, intimate mids, silky brush air
-    { 0.5f,  0.3f,  0.2f,  0.0f,  0.5f}, // classical: deep hall foundation, natural strings, airy top
-    { 1.6f,  0.4f, -0.3f, -0.2f,  0.3f}, // electronic: deep sub, tight bass, smooth sheen
-    { 1.8f,  0.5f,  0.5f, -0.3f,  0.0f}, // hiphop: deep 808 sub, forward vocals, zero sibilance
-    { 0.0f,  0.0f,  0.0f,  0.0f,  0.0f}, // error
+    //  32     64    125    250    500    1k     2k    3.2k    5k     8k    12k    16k
+    {  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f}, // neutral
+    { -2.2f, -1.8f, -0.8f, -0.3f,  0.5f,  1.2f,  1.4f,  0.8f, -0.3f, -0.8f, -0.5f, -0.3f}, // speech
+    {  0.6f,  0.6f,  0.3f,  0.0f,  0.0f,  0.1f,  0.2f, -0.2f, -0.2f,  0.0f,  0.2f,  0.2f}, // music
+    {  0.9f,  0.8f,  0.2f, -0.6f, -0.3f,  0.4f,  0.2f, -1.2f, -1.4f, -0.8f, -0.4f,  0.0f}, // metal
+    {  0.8f,  0.9f,  0.4f, -0.3f,  0.0f,  0.4f,  0.5f, -0.3f, -0.4f, -0.2f,  0.2f,  0.2f}, // rock
+    {  0.4f,  0.6f,  0.6f,  0.4f,  0.2f,  0.2f,  0.0f, -0.3f, -0.2f,  0.2f,  0.5f,  0.4f}, // jazz
+    {  0.6f,  0.5f,  0.3f,  0.2f,  0.0f,  0.1f,  0.2f,  0.0f,  0.0f,  0.3f,  0.6f,  0.6f}, // classical
+    {  1.8f,  1.6f,  0.6f, -0.4f, -0.4f,  0.0f,  0.2f, -0.2f, -0.2f,  0.2f,  0.4f,  0.4f}, // electronic
+    {  2.0f,  1.8f,  0.8f, -0.3f, -0.2f,  0.4f,  0.5f, -0.3f, -0.4f, -0.2f,  0.2f,  0.2f}, // hiphop
+    {  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f}, // error
 };
 constexpr float kRoomScale[] = {
     1.00f, // neutral
@@ -92,6 +97,86 @@ constexpr float kRoomScale[] = {
     0.92f, // electronic: tight punchy space
     0.90f, // hiphop: tight punchy low-end
     1.00f, // error
+};
+static_assert(std::size(kRoomScale) == std::size(kCurves), "one room scale per EQ profile");
+
+// Stereo RBJ parametric biquad (Direct-Form II Transposed) with smooth coefficient updates.
+struct ParametricBand {
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+    float z1[2]{}, z2[2]{};
+    float last_db = 0.0f;
+    bool active = false;
+
+    void reset() {
+        z1[0] = z1[1] = z2[0] = z2[1] = 0.0f;
+        b0 = 1.0f; b1 = b2 = a1 = a2 = 0.0f;
+        last_db = 0.0f;
+        active = false;
+    }
+
+    void update(size_t band, float gain_db, float sample_rate) {
+        if (std::abs(gain_db) < 0.01f) {
+            if (active) reset();
+            return;
+        }
+        if (active && std::abs(gain_db - last_db) < 0.005f) return;
+        last_db = gain_db;
+        active = true;
+        const double A = std::pow(10.0, gain_db / 40.0);
+        const double w0 = 2.0 * kPi * std::min<double>(kEqFreqs[band], sample_rate * 0.45) / sample_rate;
+        const double c = std::cos(w0);
+        const double s = std::sin(w0);
+        double nb0, nb1, nb2, na0, na1, na2;
+        if (band == 0) {
+            // Low-shelf (Q = 0.707)
+            const double alpha = s / std::sqrt(2.0);
+            const double two_sqrt_a_alpha = 2.0 * std::sqrt(A) * alpha;
+            nb0 = A * ((A + 1.0) - (A - 1.0) * c + two_sqrt_a_alpha);
+            nb1 = 2.0 * A * ((A - 1.0) - (A + 1.0) * c);
+            nb2 = A * ((A + 1.0) - (A - 1.0) * c - two_sqrt_a_alpha);
+            na0 = (A + 1.0) + (A - 1.0) * c + two_sqrt_a_alpha;
+            na1 = -2.0 * ((A - 1.0) + (A + 1.0) * c);
+            na2 = (A + 1.0) + (A - 1.0) * c - two_sqrt_a_alpha;
+        } else if (band == kEqBands - 1) {
+            // High-shelf (Q = 0.707)
+            const double alpha = s / std::sqrt(2.0);
+            const double two_sqrt_a_alpha = 2.0 * std::sqrt(A) * alpha;
+            nb0 = A * ((A + 1.0) + (A - 1.0) * c + two_sqrt_a_alpha);
+            nb1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * c);
+            nb2 = A * ((A + 1.0) + (A - 1.0) * c - two_sqrt_a_alpha);
+            na0 = (A + 1.0) - (A - 1.0) * c + two_sqrt_a_alpha;
+            na1 = 2.0 * ((A - 1.0) - (A + 1.0) * c);
+            na2 = (A + 1.0) - (A - 1.0) * c - two_sqrt_a_alpha;
+        } else {
+            // Musical peaking EQ (Q = 1.4)
+            const double alpha = s / (2.0 * 1.4);
+            nb0 = 1.0 + alpha * A;
+            nb1 = -2.0 * c;
+            nb2 = 1.0 - alpha * A;
+            na0 = 1.0 + alpha / A;
+            na1 = -2.0 * c;
+            na2 = 1.0 - alpha / A;
+        }
+        b0 = static_cast<float>(nb0 / na0);
+        b1 = static_cast<float>(nb1 / na0);
+        b2 = static_cast<float>(nb2 / na0);
+        a1 = static_cast<float>(na1 / na0);
+        a2 = static_cast<float>(na2 / na0);
+    }
+
+    void process(float* buf, int ch, int frames) {
+        if (!active) return;
+        float s1 = z1[ch], s2 = z2[ch];
+        for (int i = 0; i < frames; ++i) {
+            const float x = buf[i];
+            const float y = b0 * x + s1;
+            s1 = b1 * x - a1 * y + s2;
+            s2 = b2 * x - a2 * y;
+            buf[i] = y;
+        }
+        z1[ch] = s1;
+        z2[ch] = s2;
+    }
 };
 
 class Models {
@@ -431,15 +516,7 @@ struct AutoEq::Impl {
     explicit Impl(float sample_rate)
         : rate(sample_rate), capture(std::ceil(kPatch * rate / kRate)), job(capture.size()),
           slew(1 - std::exp(-kHop / (rate * 0.65f))) {
-        for (size_t i = 0; i < kEqBands - 1; ++i) {
-            xover[i].configure_lowpass_2nd(kEqCutoffs[i], rate, 2);
-        }
-        gains.fill(1.0f);
-        for (size_t p = 0; p < targets.size(); ++p) {
-            for (size_t band = 0; band < kEqBands; ++band) {
-                targets[p][band] = std::pow(10.0f, kCurves[p][band] / 20.0f);
-            }
-        }
+        gains_db.fill(0.0f);
     }
 
     ~Impl() {
@@ -471,8 +548,8 @@ struct AutoEq::Impl {
     }
 
     void reset_filter() {
-        for (auto& f : xover) f.reset();
-        gains.fill(1.0f);
+        for (auto& b : bands) b.reset();
+        gains_db.fill(0.0f);
         room_gain = 1.0f;
     }
 
@@ -665,9 +742,8 @@ struct AutoEq::Impl {
     std::mutex mutex;
     std::condition_variable cv;
     std::thread worker;
-    std::array<BiquadFilter, kEqBands - 1> xover;
-    std::array<std::array<float, kEqBands>, std::size(kCurves)> targets{};
-    std::array<float, kEqBands> gains{};
+    std::array<ParametricBand, kEqBands> bands{};
+    std::array<float, kEqBands> gains_db{};
     float room_gain = 1.0f;
     float slew;
 };
@@ -739,43 +815,20 @@ void AutoEq::apply(float* left, float* right) {
     if (!impl_) return;
     auto& state = *impl_;
     const size_t prof = static_cast<size_t>(state.profile());
-    const auto& target = state.targets[prof];
+    const auto& target = kCurves[prof];
     state.room_gain += (kRoomScale[prof] - state.room_gain) * state.slew;
-    std::array<float, kEqBands> change{};
-    bool flat = true;
-    for (size_t band = 0; band < kEqBands; ++band) {
-        change[band] = (target[band] - state.gains[band]) * state.slew;
-        flat &= std::abs(target[band] - 1.0f) < 1e-5f && std::abs(state.gains[band] - 1.0f) < 1e-5f;
+    bool any_active = false;
+    for (size_t b = 0; b < kEqBands; ++b) {
+        state.gains_db[b] += (target[b] - state.gains_db[b]) * state.slew;
+        state.bands[b].update(b, state.gains_db[b], state.rate);
+        any_active |= state.bands[b].active;
     }
-    if (flat) {
-        for (size_t band = 0; band < kEqBands; ++band) state.gains[band] = 1.0f;
-        return;
+    if (!any_active) return;
+    for (size_t b = 0; b < kEqBands; ++b) {
+        if (!state.bands[b].active) continue;
+        state.bands[b].process(left, 0, kHop);
+        state.bands[b].process(right, 1, kHop);
     }
-    std::array<float, kHop> prev{}, lp{};
-    std::array<std::array<float, kHop>, kEqBands> bands{};
-    float* channels[] = {left, right};
-    for (int ch = 0; ch < 2; ++ch) {
-        float* audio = channels[ch];
-        for (size_t b = 0; b < kEqBands - 1; ++b) {
-            state.xover[b].process(audio, lp.data(), ch, kHop);
-            if (b == 0) {
-                bands[0] = lp;
-            } else {
-                for (int i = 0; i < kHop; ++i) bands[b][i] = lp[i] - prev[i];
-            }
-            prev = lp;
-        }
-        for (int i = 0; i < kHop; ++i) bands[kEqBands - 1][i] = audio[i] - prev[i];
-        for (int i = 0; i < kHop; ++i) {
-            const float t = (i + 1.0f) / kHop;
-            float sum = 0.0f;
-            for (size_t b = 0; b < kEqBands; ++b) {
-                sum += bands[b][i] * (state.gains[b] + t * change[b]);
-            }
-            audio[i] = sum;
-        }
-    }
-    for (size_t band = 0; band < kEqBands; ++band) state.gains[band] += change[band];
 }
 
 float AutoEq::room_scale() const {
