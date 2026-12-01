@@ -63,9 +63,9 @@ ProfileParams get_profile_params(Profile p) {
             // Same passive side/rear gains as the Ally plugin (spatial.py).
             return {1.2589254f, 0.16f, 0.40f, true, 0.45f, 0.40f};
         case Profile::Music:
-            // Warm, enveloping studio/concert space (0.30s, 0.18 mix) for clear out-of-head
-            // front projection and spaciousness without muddying drums or boosting treble.
-            return {1.06f, 0.18f, 0.30f, false, 0.52f, 0.44f};
+            // Concert/studio front stage (0.34s, 0.22 mix) with physically paired early
+            // reflections for clear out-of-head front projection and warm hall depth.
+            return {1.12f, 0.22f, 0.34f, false, 0.48f, 0.38f};
         case Profile::Speech:
             // Podcast / audiobook: dry by default (reverb_podcast off), subtle studio
             // room only if the user explicitly enables podcast reverb.
@@ -126,6 +126,26 @@ std::vector<float> generate_room_response(float rt60, float sample_rate, uint32_
     std::vector<float> low(length);
     std::vector<float> tail(length);
 
+    // Physically paired front-room early reflections (floor, front-side walls, ceiling,
+    // back wall). Consistent ITD and ILD across both ears project the soundstage out in
+    // front of the listener instead of sounding like uncorrelated diffuse noise.
+    struct EarlyRef {
+        float delay_s;
+        float itd_s;       // positive = arrives at same-side ear first
+        float near_gain;
+        float far_gain;
+        float sign;
+    };
+    constexpr EarlyRef kEarlyRefs[] = {
+        {0.0055f, 0.00000f, 0.72f, 0.72f,  1.0f}, // floor bounce (strongest front-distance cue)
+        {0.0085f, 0.00038f, 0.68f, 0.44f, -1.0f}, // near side wall
+        {0.0115f, 0.00005f, 0.58f, 0.56f,  1.0f}, // ceiling
+        {0.0145f, -0.00040f, 0.38f, 0.56f, -1.0f}, // opposite side wall
+        {0.0185f, 0.00032f, 0.46f, 0.34f,  1.0f}, // front-side 2nd bounce
+        {0.0235f, -0.00028f, 0.32f, 0.40f, -1.0f}, // rear-side bounce
+        {0.0280f, 0.00010f, 0.34f, 0.32f,  1.0f}, // back wall
+    };
+
     double energy_sum = 0.0;
     for (int send = 0; send < 2; ++send) {
         for (int ear = 0; ear < 2; ++ear) {
@@ -142,20 +162,22 @@ std::vector<float> generate_room_response(float rt60, float sample_rate, uint32_
                 float d_high = std::exp(-6.91f * t / (rt60 * 0.45f));
                 tail[i] = low[i] * d_low + high * d_high;
             }
-            air_f.process_inplace(tail.data(), 0, length);
             for (int i = 0; i < length; ++i) {
                 float t = static_cast<float>(i) / sample_rate;
-                float onset = std::clamp((t - 0.008f) / 0.02f, 0.0f, 1.0f);
+                float onset = std::clamp((t - 0.012f) / 0.022f, 0.0f, 1.0f);
                 tail[i] *= onset;
             }
-            bool same_side = (send == ear);
-            for (int r = 0; r < 10; ++r) {
-                float delay = rng.uniform(0.003f, 0.03f);
-                float gain = rng.uniform(0.3f, 0.7f) * (same_side ? 1.0f : 0.55f) * (1.0f - delay / 0.04f);
-                float sign = (rng.next_u32() & 1) ? 1.0f : -1.0f;
-                int idx = std::min(length - 1, static_cast<int>(delay * sample_rate));
-                tail[idx] += gain * sign * 6.0f;
+            const bool same_side = (send == ear);
+            for (const auto& r : kEarlyRefs) {
+                const float ear_delay = r.delay_s + (same_side ? 0.0f : r.itd_s) -
+                                        (same_side && r.itd_s < 0.0f ? r.itd_s : 0.0f);
+                const float gain = same_side ? r.near_gain : r.far_gain;
+                const int idx = std::clamp(static_cast<int>(ear_delay * sample_rate), 0, length - 1);
+                tail[idx] += gain * r.sign * 8.5f;
             }
+            // Filter the complete impulse (including early reflections) so reflections
+            // sound warm and acoustic rather than raw unfiltered Dirac clicks.
+            air_f.process_inplace(tail.data(), 0, length);
             float* dst = &resp[(send * 2 + ear) * length];
             double path_e = 0.0;
             for (int i = 0; i < length; ++i) {
@@ -621,8 +643,8 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
     const bool is_speech = (profile == Profile::Speech);
     const bool is_movie = (profile == Profile::Movie);
     const bool is_music = (profile == Profile::Music);
-    const float max_side_send = is_speech ? 0.08f : (is_music ? 0.68f : (is_movie ? 0.52f : 0.42f));
-    const float amb_side_gain = is_speech ? 0.14f : (is_music ? 0.72f : (is_movie ? 0.56f : 0.54f));
+    const float max_side_send = is_speech ? 0.08f : (is_music ? 0.48f : (is_movie ? 0.52f : 0.42f));
+    const float amb_side_gain = is_speech ? 0.14f : (is_music ? 0.64f : (is_movie ? 0.56f : 0.54f));
 
     for (int k = 0; k < kBins; ++k) {
         const std::complex<float> L = spec_[0][k], R = spec_[1][k];
@@ -659,26 +681,25 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         } else if (is_movie && freq >= 200.0f && freq <= 4500.0f) {
             centre_w = 1.0f - abs_pan;
         } else if (is_music) {
-            // Keep ~80% of centered lead/snare anchored at 0° in front and ~20% in ±30°
-            // so the front stage projects outward instead of collapsing to a mono point.
-            centre_w = 0.80f * centred;
+            // Anchor centered lead/kick/snare firmly at 0° in front (~85%) with ~15% in ±30°
+            // so the band stays clearly in front of the listener.
+            centre_w = 0.85f * centred;
         }
         const std::complex<float> mid = 0.5f * (1.0f - sub_w) * centre_w * (dl + dr);
         const std::complex<float> fl_base = dl - mid;
         const std::complex<float> fr_base = dr - mid;
 
-        // Steer panned instruments into ±100° sides (SL/SR) with a perceptual sqrt curve
-        // for Music so moderately panned parts open up the stage while drum hits stay focused.
+        // Keep direct instruments primarily on the front stage (±30°) while letting
+        // wide-panned elements expand naturally toward the sides without pulling behind.
         const float pan_curve = is_music ? std::sqrt(abs_pan) : abs_pan;
         const float send = max_side_send * pan_curve * inst_w * (1.0f - 0.35f * flux);
         const float keep = std::sqrt(std::max(0.0f, 1.0f - send * send));
 
         const float amb_scale = is_speech ? 0.12f : (1.0f - 0.80f * sub_w) * (1.0f - 0.45f * flux);
         const float air_send = is_speech ? 0.0f : (0.05f * air_w * (1.0f - centred));
-        // For Music, feed a gentle portion of stereo difference (L-R) in the midband
-        // into the delayed surround bed so tightly mixed studio tracks still feel enveloping.
+        // Subtle hall envelopment from stereo difference (L-R) while preserving front focus.
         const std::complex<float> stereo_diff = 0.5f * (L - R);
-        const float wrap_send = is_music ? (0.18f * inst_w * (1.0f - 0.50f * flux)) : 0.0f;
+        const float wrap_send = is_music ? (0.12f * inst_w * (1.0f - 0.50f * flux)) : 0.0f;
         const std::complex<float> al = (ambient * amb_scale) * L + air_send * fl_base + wrap_send * stereo_diff;
         const std::complex<float> ar = (ambient * amb_scale) * R + air_send * fr_base - wrap_send * stereo_diff;
 
@@ -1221,7 +1242,7 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
             amb[1 * kHop + i] *= kUpmixMakeup;
         }
         const float scene_rear_gain = (profile_ == Profile::Speech) ? 0.08f
-                                    : (profile_ == Profile::Music ? 0.60f
+                                    : (profile_ == Profile::Music ? 0.42f
                                     : (profile_ == Profile::Movie ? 0.52f : 0.44f));
         ambience_delay_.process(amb.data(), rear.data(), kHop);
         for (int i = 0; i < kHop; ++i) {
@@ -1343,8 +1364,10 @@ void Renderer::render_headphones(bool has_lfe, float* out_l, float* out_r) {
 
     if (reverb_ && cfg.room > 0.0f) {
         for (int i = 0; i < kHop; ++i) {
-            room_send_[0 * kHop + i] = 0.5f * (feeds_[0 * kHop + i] + 0.7f * feeds_[2 * kHop + i] + feeds_[5 * kHop + i] + feeds_[3 * kHop + i]);
-            room_send_[1 * kHop + i] = 0.5f * (feeds_[1 * kHop + i] + 0.7f * feeds_[2 * kHop + i] + feeds_[6 * kHop + i] + feeds_[4 * kHop + i]);
+            // Give the front centre channel full early-reflection weight so vocals and
+            // drums project forward out of the head rather than sitting inside it.
+            room_send_[0 * kHop + i] = 0.5f * (feeds_[0 * kHop + i] + feeds_[2 * kHop + i] + 0.7f * feeds_[5 * kHop + i] + 0.6f * feeds_[3 * kHop + i]);
+            room_send_[1 * kHop + i] = 0.5f * (feeds_[1 * kHop + i] + feeds_[2 * kHop + i] + 0.7f * feeds_[6 * kHop + i] + 0.6f * feeds_[4 * kHop + i]);
         }
         room_.process(room_send_.data(), room_out_.data());
         for (int i = 0; i < 2 * kHop; ++i) {
