@@ -63,9 +63,9 @@ ProfileParams get_profile_params(Profile p) {
             // Same passive side/rear gains as the Ally plugin (spatial.py).
             return {1.2589254f, 0.16f, 0.40f, true, 0.45f, 0.40f};
         case Profile::Music:
-            // Concert-hall front stage (0.36s, 0.26 mix): direct sound strictly on the
-            // front arc (FL/FC/FR) with warm front-stage early reflections and minimal rear pull.
-            return {1.05f, 0.26f, 0.36f, false, 0.22f, 0.14f};
+            // Smooth, enveloping concert hall (0.42s, 0.24 mix): balanced front stage
+            // seamlessly blended with a warm, non-fatiguing wrap-around acoustic space.
+            return {1.00f, 0.24f, 0.42f, false, 0.34f, 0.24f};
         case Profile::Speech:
             // Podcast / audiobook: dry by default (reverb_podcast off), subtle studio
             // room only if the user explicitly enables podcast reverb.
@@ -118,8 +118,8 @@ std::vector<float> generate_room_response(float rt60, float sample_rate, uint32_
 
     BiquadFilter low_f, air_f;
     low_f.configure_lowpass_2nd(2500.0f, sample_rate, 1);
-    // Gentle top-end roll-off so room reflections add warm concert depth without harshness.
-    air_f.configure_lowpass_1st(6000.0f, sample_rate, 1);
+    // Warm top-end roll-off so room reflections feel silky and enveloping without harshness.
+    air_f.configure_lowpass_1st(5200.0f, sample_rate, 1);
 
     Rng rng(seed);
     std::vector<float> noise(length);
@@ -137,13 +137,13 @@ std::vector<float> generate_room_response(float rt60, float sample_rate, uint32_
         float sign;
     };
     constexpr EarlyRef kEarlyRefs[] = {
-        {0.0052f, 0.00000f, 0.88f, 0.88f,  1.0f}, // stage floor bounce (strongest front-distance cue)
-        {0.0080f, 0.00036f, 0.76f, 0.48f, -1.0f}, // front near side wall
-        {0.0110f, 0.00004f, 0.68f, 0.66f,  1.0f}, // front ceiling / canopy
-        {0.0140f, -0.00038f, 0.44f, 0.62f, -1.0f}, // front opposite side wall
-        {0.0180f, 0.00030f, 0.42f, 0.32f,  1.0f}, // front-side 2nd bounce
-        {0.0235f, -0.00024f, 0.24f, 0.28f, -1.0f}, // mid-hall side bounce
-        {0.0290f, 0.00008f, 0.22f, 0.20f,  1.0f}, // distant back wall
+        {0.0052f, 0.00000f, 0.78f, 0.78f,  1.0f}, // stage floor bounce (natural front-distance cue)
+        {0.0080f, 0.00036f, 0.68f, 0.44f, -1.0f}, // front near side wall
+        {0.0110f, 0.00004f, 0.62f, 0.60f,  1.0f}, // front ceiling / canopy
+        {0.0140f, -0.00038f, 0.42f, 0.58f, -1.0f}, // front opposite side wall
+        {0.0180f, 0.00030f, 0.40f, 0.32f,  1.0f}, // front-side 2nd bounce
+        {0.0235f, -0.00024f, 0.28f, 0.32f, -1.0f}, // mid-hall side bounce
+        {0.0290f, 0.00008f, 0.24f, 0.22f,  1.0f}, // distant back wall
     };
 
     double energy_sum = 0.0;
@@ -643,9 +643,9 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
     const bool is_speech = (profile == Profile::Speech);
     const bool is_movie = (profile == Profile::Movie);
     const bool is_music = (profile == Profile::Music);
-    const float max_side_send = is_speech ? 0.08f : (is_music ? 0.10f : (is_movie ? 0.52f : 0.42f));
-    const float amb_side_gain = is_speech ? 0.14f : (is_music ? 0.28f : (is_movie ? 0.56f : 0.54f));
-    const float front_edge_gain = is_music ? 1.26f : 1.0f;
+    const float max_side_send = is_speech ? 0.08f : (is_music ? 0.16f : (is_movie ? 0.52f : 0.42f));
+    const float amb_side_gain = is_speech ? 0.14f : (is_music ? 0.46f : (is_movie ? 0.56f : 0.54f));
+    const float front_edge_gain = is_music ? 1.12f : 1.0f;
 
     for (int k = 0; k < kBins; ++k) {
         const std::complex<float> L = spec_[0][k], R = spec_[1][k];
@@ -699,7 +699,7 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         const float air_send = is_speech ? 0.0f : (0.05f * air_w * (1.0f - centred));
         // Subtle hall envelopment from stereo difference (L-R) while preserving front focus.
         const std::complex<float> stereo_diff = 0.5f * (L - R);
-        const float wrap_send = is_music ? (0.08f * inst_w * (1.0f - 0.50f * flux)) : 0.0f;
+        const float wrap_send = is_music ? (0.14f * inst_w * (1.0f - 0.50f * flux)) : 0.0f;
         const std::complex<float> al = (ambient * amb_scale) * L + air_send * fl_base + wrap_send * stereo_diff;
         const std::complex<float> ar = (ambient * amb_scale) * R + air_send * fr_base - wrap_send * stereo_diff;
 
@@ -802,14 +802,14 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
     float exciter_mix = 0.0f;
     switch (profile) {
         case Profile::Music:
-            target_rel = {-1.0f, 1.0f, 1.5f, 2.2f, -2.2f, -3.2f};
-            base_db    = { 0.8f, 0.5f, -0.6f, 0.3f,  0.0f,  0.0f};
-            adapt_strength = 0.25f;
-            min_db = -2.5f; max_db = 2.2f; max_hi_db = 1.2f;
-            low_trans = 0.25f;         // Punchy kick drum & bass attack
-            hi_trans = 0.10f;          // Subtle transient definition without harshness
-            side_guitar_lift = 1.08f;  // +0.7 dB separation for wide-panned instruments (body band)
-            mid_punch_lift = 1.06f;    // +0.5 dB focus for kick & bass
+            target_rel = {-1.0f, 1.0f, 1.5f, 2.2f, -2.4f, -3.5f};
+            base_db    = { 0.9f, 0.6f, -0.3f, 0.1f, -0.3f, -0.2f};
+            adapt_strength = 0.22f;
+            min_db = -2.2f; max_db = 2.0f; max_hi_db = 0.8f;
+            low_trans = 0.20f;         // Warm, round bass pulse
+            hi_trans = 0.05f;          // Silky upper-band definition without edge
+            side_guitar_lift = 1.05f;  // Subtle width on body band
+            mid_punch_lift = 1.04f;    // Gentle focus for kick & bass
             exciter_mix = 0.0f;        // No odd-harmonic treble distortion
             break;
         case Profile::Movie:
@@ -1232,7 +1232,7 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
         upmix_.process_scene(fl, fr, profile_, &feeds_[0 * kHop], &feeds_[1 * kHop],
                              centre.data(), side_l.data(), side_r.data(),
                              &amb[0 * kHop], &amb[1 * kHop]);
-        const float scene_side_gain = (profile_ == Profile::Music) ? 0.28f : 1.0f;
+        const float scene_side_gain = (profile_ == Profile::Music) ? 0.55f : 1.0f;
         for (int i = 0; i < kHop; ++i) {
             feeds_[0 * kHop + i] *= kUpmixMakeup;
             feeds_[1 * kHop + i] *= kUpmixMakeup;
@@ -1243,7 +1243,7 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
             amb[1 * kHop + i] *= kUpmixMakeup;
         }
         const float scene_rear_gain = (profile_ == Profile::Speech) ? 0.08f
-                                    : (profile_ == Profile::Music ? 0.14f
+                                    : (profile_ == Profile::Music ? 0.28f
                                     : (profile_ == Profile::Movie ? 0.52f : 0.44f));
         ambience_delay_.process(amb.data(), rear.data(), kHop);
         for (int i = 0; i < kHop; ++i) {
@@ -1364,13 +1364,13 @@ void Renderer::render_headphones(bool has_lfe, float* out_l, float* out_r) {
     direct_.process(feeds_.data(), ears_.data());
 
     if (reverb_ && cfg.room > 0.0f) {
-        const float surr_send = (profile_ == Profile::Music) ? 0.0f : 0.65f;
-        const float rear_send = (profile_ == Profile::Music) ? 0.0f : 0.55f;
+        const float surr_send = (profile_ == Profile::Music) ? 0.25f : 0.65f;
+        const float rear_send = (profile_ == Profile::Music) ? 0.15f : 0.55f;
         for (int i = 0; i < kHop; ++i) {
-            // For Music, feed ONLY the front stage (FL, FR, FC) into front-room early
-            // reflections so the entire band projects forward like a concert stage.
-            room_send_[0 * kHop + i] = 0.5f * (1.20f * feeds_[0 * kHop + i] + 0.95f * feeds_[2 * kHop + i] + surr_send * feeds_[5 * kHop + i] + rear_send * feeds_[3 * kHop + i]);
-            room_send_[1 * kHop + i] = 0.5f * (1.20f * feeds_[1 * kHop + i] + 0.95f * feeds_[2 * kHop + i] + surr_send * feeds_[6 * kHop + i] + rear_send * feeds_[4 * kHop + i]);
+            // Blend front stage (FL, FR, FC) with a touch of side/rear ambience so the
+            // concert stage in front and the enveloping hall around feel like one space.
+            room_send_[0 * kHop + i] = 0.5f * (1.05f * feeds_[0 * kHop + i] + 0.90f * feeds_[2 * kHop + i] + surr_send * feeds_[5 * kHop + i] + rear_send * feeds_[3 * kHop + i]);
+            room_send_[1 * kHop + i] = 0.5f * (1.05f * feeds_[1 * kHop + i] + 0.90f * feeds_[2 * kHop + i] + surr_send * feeds_[6 * kHop + i] + rear_send * feeds_[4 * kHop + i]);
         }
         room_.process(room_send_.data(), room_out_.data());
         for (int i = 0; i < 2 * kHop; ++i) {
