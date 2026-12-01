@@ -64,9 +64,10 @@ ProfileParams get_profile_params(Profile p) {
             // forward dialogue and front stage seamlessly wrapped in theater acoustics.
             return {1.2589254f, 0.21f, 0.40f, true, 0.44f, 0.36f};
         case Profile::Music:
-            // Smooth, enveloping concert hall (0.42s, 0.24 mix): balanced front stage
-            // seamlessly blended with a warm, non-fatiguing wrap-around acoustic space.
-            return {1.00f, 0.24f, 0.42f, false, 0.34f, 0.24f};
+            // Smooth, enveloping concert hall (0.42s, 0.24 mix). Center (0°) is trimmed
+            // to 0.80 (-1.9 dB) to compensate for binaural 0° summation and frontal pinna
+            // gain so lead vocals sit naturally with the band instead of spiking on high notes.
+            return {0.80f, 0.24f, 0.42f, false, 0.34f, 0.24f};
         case Profile::Speech:
             // Podcast / audiobook: dry by default (reverb_podcast off), subtle studio
             // room only if the user explicitly enables podcast reverb.
@@ -652,7 +653,7 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
     const bool is_music = (profile == Profile::Music);
     const float max_side_send = is_speech ? 0.08f : (is_music ? 0.16f : (is_movie ? 0.26f : 0.24f));
     const float amb_side_gain = is_speech ? 0.14f : (is_music ? 0.46f : (is_movie ? 0.52f : 0.48f));
-    const float front_edge_gain = is_speech ? 1.0f : (is_music ? 1.12f : 1.10f);
+    const float front_edge_gain = is_speech ? 1.0f : (is_music ? 1.06f : 1.08f);
 
     for (int k = 0; k < kBins; ++k) {
         const std::complex<float> L = spec_[0][k], R = spec_[1][k];
@@ -693,6 +694,14 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         const std::complex<float> mid = 0.5f * (1.0f - sub_w) * centre_w * (dl + dr);
         const std::complex<float> fl_base = dl - mid;
         const std::complex<float> fr_base = dr - mid;
+        // Compensate KU100 0° frontal pinna peak (1.5-4.5 kHz) on Music centre channel
+        // so high vocal notes never spike or shout above the mix.
+        float centre_pinna_trim = 1.0f;
+        if (is_music && freq > 1400.0f && freq < 5000.0f) {
+            const float up = std::clamp((freq - 1400.0f) / 800.0f, 0.0f, 1.0f);
+            const float dn = std::clamp((5000.0f - freq) / 1000.0f, 0.0f, 1.0f);
+            centre_pinna_trim = 1.0f - 0.19f * up * dn; // up to -1.8 dB across 2.2-4.0 kHz
+        }
 
         // Smooth time-averaged routing (no per-frame flux chatter) keeps treble natural.
         const float send = max_side_send * abs_pan * inst_w;
@@ -708,7 +717,7 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
 
         out_spec_[0][k] = fl_base * (keep * front_edge_gain);
         out_spec_[1][k] = fr_base * (keep * front_edge_gain);
-        out_spec_[2][k] = mid;
+        out_spec_[2][k] = mid * centre_pinna_trim;
         out_spec_[3][k] = al * amb_side_gain + fl_base * send;
         out_spec_[4][k] = ar * amb_side_gain + fr_base * send;
         out_spec_[5][k] = al;
