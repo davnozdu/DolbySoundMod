@@ -694,13 +694,14 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         const std::complex<float> mid = 0.5f * (1.0f - sub_w) * centre_w * (dl + dr);
         const std::complex<float> fl_base = dl - mid;
         const std::complex<float> fr_base = dr - mid;
-        // Compensate KU100 0° frontal pinna peak (1.5-4.5 kHz) on Music centre channel
-        // so high vocal notes never spike or shout above the mix.
+        // Compensate KU100 0° frontal mid/pinna emphasis (600 Hz - 5 kHz) on Music centre
+        // so both mid-range vocals and high vocal notes sit smoothly in the mix.
         float centre_pinna_trim = 1.0f;
-        if (is_music && freq > 1400.0f && freq < 5000.0f) {
-            const float up = std::clamp((freq - 1400.0f) / 800.0f, 0.0f, 1.0f);
-            const float dn = std::clamp((5000.0f - freq) / 1000.0f, 0.0f, 1.0f);
-            centre_pinna_trim = 1.0f - 0.19f * up * dn; // up to -1.8 dB across 2.2-4.0 kHz
+        if (is_music && freq > 600.0f && freq < 5000.0f) {
+            const float mid_up = std::clamp((freq - 600.0f) / 600.0f, 0.0f, 1.0f);
+            const float hi_up  = std::clamp((freq - 1600.0f) / 800.0f, 0.0f, 1.0f);
+            const float dn     = std::clamp((5000.0f - freq) / 1000.0f, 0.0f, 1.0f);
+            centre_pinna_trim = 1.0f - (0.10f * mid_up + 0.09f * hi_up) * dn; // -0.9 dB mid, -1.8 dB 2.2-4k
         }
 
         // Smooth time-averaged routing (no per-frame flux chatter) keeps treble natural.
@@ -814,13 +815,13 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
     float exciter_mix = 0.0f;
     switch (profile) {
         case Profile::Music:
-            target_rel = {-1.0f, 1.0f, 1.5f, 2.2f, -2.4f, -3.5f};
-            base_db    = { 0.8f, 0.4f, -0.2f, 0.0f,  0.0f,  0.0f};
+            target_rel = {-1.0f, 1.0f, 1.2f, 1.2f, -2.4f, -3.5f};
+            base_db    = { 0.8f, 0.4f, -0.2f, -0.4f,  0.0f,  0.0f};
             adapt_strength = 0.14f;
-            min_db = -1.6f; max_db = 1.6f; max_hi_db = 0.5f;
+            min_db = -1.6f; max_db = 1.4f; max_hi_db = 0.4f;
             low_trans = 0.16f;         // Natural, round bass pulse
             hi_trans = 0.0f;           // Keep upper-band transients 100% natural
-            side_guitar_lift = 1.04f;  // Subtle natural width on body band
+            side_guitar_lift = 1.0f;   // Keep midrange completely balanced
             mid_punch_lift = 1.03f;
             exciter_mix = 0.0f;
             break;
