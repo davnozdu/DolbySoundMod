@@ -60,8 +60,9 @@ struct ProfileParams {
 ProfileParams get_profile_params(Profile p) {
     switch (p) {
         case Profile::Movie:
-            // Same passive side/rear gains as the Ally plugin (spatial.py).
-            return {1.2589254f, 0.16f, 0.40f, true, 0.45f, 0.40f};
+            // Listener in the middle of a warm cinema hall (0.40s, 0.21 mix): clear
+            // forward dialogue and front stage seamlessly wrapped in theater acoustics.
+            return {1.2589254f, 0.21f, 0.40f, true, 0.44f, 0.36f};
         case Profile::Music:
             // Smooth, enveloping concert hall (0.42s, 0.24 mix): balanced front stage
             // seamlessly blended with a warm, non-fatiguing wrap-around acoustic space.
@@ -72,7 +73,8 @@ ProfileParams get_profile_params(Profile p) {
             return {1.32f, 0.05f, 0.16f, true, 0.16f, 0.08f};
         case Profile::Game:
         default:
-            return {1.0f, 0.10f, 0.22f, false, 0.45f, 0.40f};
+            // Tight, natural 3D room (0.28s, 0.17 mix) for out-of-head spatial awareness.
+            return {1.0f, 0.17f, 0.28f, false, 0.40f, 0.32f};
     }
 }
 
@@ -643,9 +645,9 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
     const bool is_speech = (profile == Profile::Speech);
     const bool is_movie = (profile == Profile::Movie);
     const bool is_music = (profile == Profile::Music);
-    const float max_side_send = is_speech ? 0.08f : (is_music ? 0.16f : (is_movie ? 0.52f : 0.42f));
-    const float amb_side_gain = is_speech ? 0.14f : (is_music ? 0.46f : (is_movie ? 0.56f : 0.54f));
-    const float front_edge_gain = is_music ? 1.12f : 1.0f;
+    const float max_side_send = is_speech ? 0.08f : (is_music ? 0.16f : (is_movie ? 0.26f : 0.24f));
+    const float amb_side_gain = is_speech ? 0.14f : (is_music ? 0.46f : (is_movie ? 0.52f : 0.48f));
+    const float front_edge_gain = is_speech ? 1.0f : (is_music ? 1.12f : 1.10f);
 
     for (int k = 0; k < kBins; ++k) {
         const std::complex<float> L = spec_[0][k], R = spec_[1][k];
@@ -699,7 +701,8 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         const float air_send = is_speech ? 0.0f : (0.05f * air_w * (1.0f - centred));
         // Subtle hall envelopment from stereo difference (L-R) while preserving front focus.
         const std::complex<float> stereo_diff = 0.5f * (L - R);
-        const float wrap_send = is_music ? (0.14f * inst_w * (1.0f - 0.50f * flux)) : 0.0f;
+        const float wrap_base = is_speech ? 0.0f : (is_music ? 0.14f : (is_movie ? 0.10f : 0.08f));
+        const float wrap_send = wrap_base * inst_w * (1.0f - 0.50f * flux);
         const std::complex<float> al = (ambient * amb_scale) * L + air_send * fl_base + wrap_send * stereo_diff;
         const std::complex<float> ar = (ambient * amb_scale) * R + air_send * fr_base - wrap_send * stereo_diff;
 
@@ -813,12 +816,12 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
             exciter_mix = 0.0f;        // No odd-harmonic treble distortion
             break;
         case Profile::Movie:
-            target_rel = {-0.8f, 0.8f, 1.4f, 2.4f, -2.0f, -3.5f};
-            base_db    = { 0.8f, 0.2f, -0.6f, 0.5f,  0.2f, -0.2f};
-            adapt_strength = 0.22f;
-            min_db = -2.2f; max_db = 2.0f; max_hi_db = 1.0f;
+            target_rel = {-0.8f, 0.8f, 1.4f, 2.4f, -2.2f, -3.6f};
+            base_db    = { 0.8f, 0.3f, -0.4f, 0.3f, -0.1f, -0.2f};
+            adapt_strength = 0.20f;
+            min_db = -2.2f; max_db = 2.0f; max_hi_db = 0.8f;
             low_trans = 0.15f;
-            hi_trans = 0.08f;
+            hi_trans = 0.05f;
             exciter_mix = 0.0f;
             break;
         case Profile::Speech:
@@ -829,12 +832,12 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
             break;
         case Profile::Game:
         default:
-            target_rel = {-1.0f, 0.8f, 1.4f, 2.2f, -2.0f, -3.2f};
-            base_db    = { 0.5f, 0.3f, -0.5f, 0.4f,  0.2f,  0.0f};
-            adapt_strength = 0.22f;
-            min_db = -2.2f; max_db = 2.0f; max_hi_db = 1.0f;
-            low_trans = 0.18f;
-            hi_trans = 0.10f;
+            target_rel = {-1.0f, 0.8f, 1.4f, 2.2f, -2.2f, -3.4f};
+            base_db    = { 0.6f, 0.3f, -0.4f, 0.2f,  0.0f, -0.2f};
+            adapt_strength = 0.20f;
+            min_db = -2.2f; max_db = 2.0f; max_hi_db = 0.8f;
+            low_trans = 0.16f;
+            hi_trans = 0.06f;
             exciter_mix = 0.0f;
             break;
     }
@@ -1232,7 +1235,8 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
         upmix_.process_scene(fl, fr, profile_, &feeds_[0 * kHop], &feeds_[1 * kHop],
                              centre.data(), side_l.data(), side_r.data(),
                              &amb[0 * kHop], &amb[1 * kHop]);
-        const float scene_side_gain = (profile_ == Profile::Music) ? 0.55f : 1.0f;
+        const float scene_side_gain = (profile_ == Profile::Music) ? 0.55f
+                                    : (profile_ == Profile::Speech ? 0.50f : 0.65f);
         for (int i = 0; i < kHop; ++i) {
             feeds_[0 * kHop + i] *= kUpmixMakeup;
             feeds_[1 * kHop + i] *= kUpmixMakeup;
@@ -1244,7 +1248,7 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
         }
         const float scene_rear_gain = (profile_ == Profile::Speech) ? 0.08f
                                     : (profile_ == Profile::Music ? 0.28f
-                                    : (profile_ == Profile::Movie ? 0.52f : 0.44f));
+                                    : (profile_ == Profile::Movie ? 0.36f : 0.32f));
         ambience_delay_.process(amb.data(), rear.data(), kHop);
         for (int i = 0; i < kHop; ++i) {
             feeds_[3 * kHop + i] = rear[0 * kHop + i] * scene_rear_gain;
@@ -1364,8 +1368,8 @@ void Renderer::render_headphones(bool has_lfe, float* out_l, float* out_r) {
     direct_.process(feeds_.data(), ears_.data());
 
     if (reverb_ && cfg.room > 0.0f) {
-        const float surr_send = (profile_ == Profile::Music) ? 0.25f : 0.65f;
-        const float rear_send = (profile_ == Profile::Music) ? 0.15f : 0.55f;
+        const float surr_send = (profile_ == Profile::Music) ? 0.25f : 0.35f;
+        const float rear_send = (profile_ == Profile::Music) ? 0.15f : 0.25f;
         for (int i = 0; i < kHop; ++i) {
             // Blend front stage (FL, FR, FC) with a touch of side/rear ambience so the
             // concert stage in front and the enveloping hall around feel like one space.
