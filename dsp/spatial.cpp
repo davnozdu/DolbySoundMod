@@ -120,8 +120,9 @@ std::vector<float> generate_room_response(float rt60, float sample_rate, uint32_
 
     BiquadFilter low_f, air_f;
     low_f.configure_lowpass_2nd(2500.0f, sample_rate, 1);
-    // Warm top-end roll-off so room reflections feel silky and enveloping without harshness.
-    air_f.configure_lowpass_1st(5200.0f, sample_rate, 1);
+    // 2nd-order warm roll-off (3.8 kHz, -12 dB/oct) keeps direct >4 kHz treble 100%
+    // pure and natural with zero comb-filter / plastic coloration from room reflections.
+    air_f.configure_lowpass_2nd(3800.0f, sample_rate, 1);
 
     Rng rng(seed);
     std::vector<float> noise(length);
@@ -174,8 +175,12 @@ std::vector<float> generate_room_response(float rt60, float sample_rate, uint32_
                 const float ear_delay = r.delay_s + (same_side ? 0.0f : r.itd_s) -
                                         (same_side && r.itd_s < 0.0f ? r.itd_s : 0.0f);
                 const float gain = same_side ? r.near_gain : r.far_gain;
-                const int idx = std::clamp(static_cast<int>(ear_delay * sample_rate), 0, length - 1);
-                tail[idx] += gain * r.sign * 8.5f;
+                const int idx = std::clamp(static_cast<int>(ear_delay * sample_rate), 1, length - 2);
+                // Soft 3-tap micro-diffused early reflection avoids sharp comb-filter spikes.
+                const float amp = gain * r.sign * 4.2f;
+                tail[idx - 1] += amp * 0.25f;
+                tail[idx]     += amp * 0.50f;
+                tail[idx + 1] += amp * 0.25f;
             }
             // Filter the complete impulse (including early reflections) so reflections
             // sound warm and acoustic rather than raw unfiltered Dirac clicks.
@@ -664,16 +669,13 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         const float ambient = (1.0f - coherence) * (1.0f - abs_pan);
         const float direct = 1.0f - ambient;
 
-        // Per-bin spectral flux detects drum hits and sharp instrument attacks.
-        const float inst = nl + nr;
-        const float flux = std::clamp((inst / (total + 1e-12f) - 1.12f) * 0.50f, 0.0f, 1.0f);
-
         const float freq = k * bin_hz;
         const float sub_w = std::clamp((130.0f - freq) / 50.0f, 0.0f, 1.0f);
         const float inst_lo = std::clamp((freq - 180.0f) / 140.0f, 0.0f, 1.0f);
-        const float inst_hi = std::clamp((8000.0f - freq) / 2500.0f, 0.0f, 1.0f);
+        // Roll off STFT side/wrap routing smoothly above 3.2-5.0 kHz so upper treble
+        // stays phase-pure and natural on the front stage with zero watery artifacts.
+        const float inst_hi = std::clamp((5000.0f - freq) / 1800.0f, 0.0f, 1.0f);
         const float inst_w = inst_lo * inst_hi;
-        const float air_w = std::clamp((freq - 4500.0f) / 3500.0f, 0.0f, 1.0f);
 
         const std::complex<float> dl = direct * L;
         const std::complex<float> dr = direct * R;
@@ -692,19 +694,17 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         const std::complex<float> fl_base = dl - mid;
         const std::complex<float> fr_base = dr - mid;
 
-        // Keep direct instruments firmly on the front-left/right stage (±30°), sending
-        // only a modest portion of hard-panned content to ±100° so the front edges stay full.
-        const float send = max_side_send * abs_pan * inst_w * (1.0f - 0.35f * flux);
+        // Smooth time-averaged routing (no per-frame flux chatter) keeps treble natural.
+        const float send = max_side_send * abs_pan * inst_w;
         const float keep = std::sqrt(std::max(0.0f, 1.0f - send * send));
 
-        const float amb_scale = is_speech ? 0.12f : (1.0f - 0.80f * sub_w) * (1.0f - 0.45f * flux);
-        const float air_send = is_speech ? 0.0f : (0.05f * air_w * (1.0f - centred));
-        // Subtle hall envelopment from stereo difference (L-R) while preserving front focus.
+        const float amb_scale = is_speech ? 0.12f : (1.0f - 0.80f * sub_w);
+        // Subtle hall envelopment from stereo difference (L-R) in the warm midband only.
         const std::complex<float> stereo_diff = 0.5f * (L - R);
         const float wrap_base = is_speech ? 0.0f : (is_music ? 0.14f : (is_movie ? 0.10f : 0.08f));
-        const float wrap_send = wrap_base * inst_w * (1.0f - 0.50f * flux);
-        const std::complex<float> al = (ambient * amb_scale) * L + air_send * fl_base + wrap_send * stereo_diff;
-        const std::complex<float> ar = (ambient * amb_scale) * R + air_send * fr_base - wrap_send * stereo_diff;
+        const float wrap_send = wrap_base * inst_w;
+        const std::complex<float> al = (ambient * amb_scale) * L + wrap_send * stereo_diff;
+        const std::complex<float> ar = (ambient * amb_scale) * R - wrap_send * stereo_diff;
 
         out_spec_[0][k] = fl_base * (keep * front_edge_gain);
         out_spec_[1][k] = fr_base * (keep * front_edge_gain);
@@ -806,38 +806,38 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
     switch (profile) {
         case Profile::Music:
             target_rel = {-1.0f, 1.0f, 1.5f, 2.2f, -2.4f, -3.5f};
-            base_db    = { 0.9f, 0.6f, -0.3f, 0.1f, -0.3f, -0.2f};
-            adapt_strength = 0.22f;
-            min_db = -2.2f; max_db = 2.0f; max_hi_db = 0.8f;
-            low_trans = 0.20f;         // Warm, round bass pulse
-            hi_trans = 0.05f;          // Silky upper-band definition without edge
-            side_guitar_lift = 1.05f;  // Subtle width on body band
-            mid_punch_lift = 1.04f;    // Gentle focus for kick & bass
-            exciter_mix = 0.0f;        // No odd-harmonic treble distortion
+            base_db    = { 0.8f, 0.4f, -0.2f, 0.0f,  0.0f,  0.0f};
+            adapt_strength = 0.14f;
+            min_db = -1.6f; max_db = 1.6f; max_hi_db = 0.5f;
+            low_trans = 0.16f;         // Natural, round bass pulse
+            hi_trans = 0.0f;           // Keep upper-band transients 100% natural
+            side_guitar_lift = 1.04f;  // Subtle natural width on body band
+            mid_punch_lift = 1.03f;
+            exciter_mix = 0.0f;
             break;
         case Profile::Movie:
             target_rel = {-0.8f, 0.8f, 1.4f, 2.4f, -2.2f, -3.6f};
-            base_db    = { 0.8f, 0.3f, -0.4f, 0.3f, -0.1f, -0.2f};
-            adapt_strength = 0.20f;
-            min_db = -2.2f; max_db = 2.0f; max_hi_db = 0.8f;
-            low_trans = 0.15f;
-            hi_trans = 0.05f;
+            base_db    = { 0.7f, 0.2f, -0.3f, 0.2f,  0.0f,  0.0f};
+            adapt_strength = 0.15f;
+            min_db = -1.8f; max_db = 1.6f; max_hi_db = 0.5f;
+            low_trans = 0.12f;
+            hi_trans = 0.0f;
             exciter_mix = 0.0f;
             break;
         case Profile::Speech:
             target_rel = {-6.0f, 0.5f, 0.5f, 2.5f, -1.5f, -4.5f};
-            base_db    = {-2.5f, 0.0f, -1.0f, 0.8f,  0.3f, -1.0f};
-            adapt_strength = 0.25f;
-            min_db = -3.5f; max_db = 2.0f; max_hi_db = 0.8f;
+            base_db    = {-2.5f, 0.0f, -1.0f, 0.8f,  0.2f, -0.8f};
+            adapt_strength = 0.20f;
+            min_db = -3.0f; max_db = 1.8f; max_hi_db = 0.5f;
             break;
         case Profile::Game:
         default:
             target_rel = {-1.0f, 0.8f, 1.4f, 2.2f, -2.2f, -3.4f};
-            base_db    = { 0.6f, 0.3f, -0.4f, 0.2f,  0.0f, -0.2f};
-            adapt_strength = 0.20f;
-            min_db = -2.2f; max_db = 2.0f; max_hi_db = 0.8f;
-            low_trans = 0.16f;
-            hi_trans = 0.06f;
+            base_db    = { 0.5f, 0.2f, -0.3f, 0.2f,  0.0f,  0.0f};
+            adapt_strength = 0.15f;
+            min_db = -1.8f; max_db = 1.6f; max_hi_db = 0.5f;
+            low_trans = 0.14f;
+            hi_trans = 0.0f;
             exciter_mix = 0.0f;
             break;
     }
