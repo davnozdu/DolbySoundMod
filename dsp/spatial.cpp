@@ -63,8 +63,9 @@ ProfileParams get_profile_params(Profile p) {
             // Same passive side/rear gains as the Ally plugin (spatial.py).
             return {1.2589254f, 0.16f, 0.40f, true, 0.45f, 0.40f};
         case Profile::Music:
-            // Tight, airy studio space (0.24s) so drums and guitars stay crisp and never muddy.
-            return {1.0f, 0.10f, 0.24f, false, 0.44f, 0.36f};
+            // Warm, enveloping studio/concert space (0.30s, 0.18 mix) for clear out-of-head
+            // front projection and spaciousness without muddying drums or boosting treble.
+            return {1.06f, 0.18f, 0.30f, false, 0.52f, 0.44f};
         case Profile::Speech:
             // Podcast / audiobook: dry by default (reverb_podcast off), subtle studio
             // room only if the user explicitly enables podcast reverb.
@@ -117,8 +118,8 @@ std::vector<float> generate_room_response(float rt60, float sample_rate, uint32_
 
     BiquadFilter low_f, air_f;
     low_f.configure_lowpass_2nd(2500.0f, sample_rate, 1);
-    // spatial.py: butter(1, 9000) - first order, a gentle top-end roll-off.
-    air_f.configure_lowpass_1st(9000.0f, sample_rate, 1);
+    // Gentle top-end roll-off so room reflections add warm depth without harshness.
+    air_f.configure_lowpass_1st(6500.0f, sample_rate, 1);
 
     Rng rng(seed);
     std::vector<float> noise(length);
@@ -619,8 +620,9 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
     const float bin_hz = sample_rate_ / static_cast<float>(kN);
     const bool is_speech = (profile == Profile::Speech);
     const bool is_movie = (profile == Profile::Movie);
-    const float max_side_send = is_speech ? 0.08f : (is_movie ? 0.52f : (profile == Profile::Music ? 0.50f : 0.38f));
-    const float amb_side_gain = is_speech ? 0.14f : (is_movie ? 0.56f : 0.54f);
+    const bool is_music = (profile == Profile::Music);
+    const float max_side_send = is_speech ? 0.08f : (is_music ? 0.68f : (is_movie ? 0.52f : 0.42f));
+    const float amb_side_gain = is_speech ? 0.14f : (is_music ? 0.72f : (is_movie ? 0.56f : 0.54f));
 
     for (int k = 0; k < kBins; ++k) {
         const std::complex<float> L = spec_[0][k], R = spec_[1][k];
@@ -656,20 +658,29 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
             centre_w = 0.65f + 0.35f * centred;
         } else if (is_movie && freq >= 200.0f && freq <= 4500.0f) {
             centre_w = 1.0f - abs_pan;
+        } else if (is_music) {
+            // Keep ~80% of centered lead/snare anchored at 0° in front and ~20% in ±30°
+            // so the front stage projects outward instead of collapsing to a mono point.
+            centre_w = 0.80f * centred;
         }
         const std::complex<float> mid = 0.5f * (1.0f - sub_w) * centre_w * (dl + dr);
         const std::complex<float> fl_base = dl - mid;
         const std::complex<float> fr_base = dr - mid;
 
-        // Steer wide-panned guitars/instruments partially into ±100° sides (SL/SR)
-        // while keeping sharp drum hits tight and focused.
-        const float send = max_side_send * abs_pan * inst_w * (1.0f - 0.35f * flux);
+        // Steer panned instruments into ±100° sides (SL/SR) with a perceptual sqrt curve
+        // for Music so moderately panned parts open up the stage while drum hits stay focused.
+        const float pan_curve = is_music ? std::sqrt(abs_pan) : abs_pan;
+        const float send = max_side_send * pan_curve * inst_w * (1.0f - 0.35f * flux);
         const float keep = std::sqrt(std::max(0.0f, 1.0f - send * send));
 
         const float amb_scale = is_speech ? 0.12f : (1.0f - 0.80f * sub_w) * (1.0f - 0.45f * flux);
         const float air_send = is_speech ? 0.0f : (0.05f * air_w * (1.0f - centred));
-        const std::complex<float> al = (ambient * amb_scale) * L + air_send * fl_base;
-        const std::complex<float> ar = (ambient * amb_scale) * R + air_send * fr_base;
+        // For Music, feed a gentle portion of stereo difference (L-R) in the midband
+        // into the delayed surround bed so tightly mixed studio tracks still feel enveloping.
+        const std::complex<float> stereo_diff = 0.5f * (L - R);
+        const float wrap_send = is_music ? (0.18f * inst_w * (1.0f - 0.50f * flux)) : 0.0f;
+        const std::complex<float> al = (ambient * amb_scale) * L + air_send * fl_base + wrap_send * stereo_diff;
+        const std::complex<float> ar = (ambient * amb_scale) * R + air_send * fr_base - wrap_send * stereo_diff;
 
         out_spec_[0][k] = fl_base * keep;
         out_spec_[1][k] = fr_base * keep;
@@ -1210,7 +1221,8 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
             amb[1 * kHop + i] *= kUpmixMakeup;
         }
         const float scene_rear_gain = (profile_ == Profile::Speech) ? 0.08f
-                                    : (profile_ == Profile::Movie ? 0.50f : 0.44f);
+                                    : (profile_ == Profile::Music ? 0.60f
+                                    : (profile_ == Profile::Movie ? 0.52f : 0.44f));
         ambience_delay_.process(amb.data(), rear.data(), kHop);
         for (int i = 0; i < kHop; ++i) {
             feeds_[3 * kHop + i] = rear[0 * kHop + i] * scene_rear_gain;
