@@ -646,7 +646,7 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         const float inst_lo = std::clamp((freq - 180.0f) / 140.0f, 0.0f, 1.0f);
         const float inst_hi = std::clamp((8000.0f - freq) / 2500.0f, 0.0f, 1.0f);
         const float inst_w = inst_lo * inst_hi;
-        const float air_w = std::clamp((freq - 2800.0f) / 3000.0f, 0.0f, 1.0f);
+        const float air_w = std::clamp((freq - 4500.0f) / 3500.0f, 0.0f, 1.0f);
 
         const std::complex<float> dl = direct * L;
         const std::complex<float> dr = direct * R;
@@ -667,7 +667,7 @@ void CoherenceUpmix::process_scene(const float* l, const float* r, Profile profi
         const float keep = std::sqrt(std::max(0.0f, 1.0f - send * send));
 
         const float amb_scale = is_speech ? 0.12f : (1.0f - 0.80f * sub_w) * (1.0f - 0.45f * flux);
-        const float air_send = is_speech ? 0.0f : (0.16f * air_w * (1.0f - centred));
+        const float air_send = is_speech ? 0.0f : (0.05f * air_w * (1.0f - centred));
         const std::complex<float> al = (ambient * amb_scale) * L + air_send * fl_base;
         const std::complex<float> ar = (ambient * amb_scale) * R + air_send * fr_base;
 
@@ -756,51 +756,54 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
 
     // Target relative spectral balance (dB) + base tonal shaping per profile:
     // Bands: [sub <100, punch 100-250, mud 250-550, body 550-2200, presence 2.2-5.5k, air >5.5k]
+    // Targets follow natural mastered spectral roll-off so balanced tracks stay near 0 dB
+    // in the upper bands instead of hitting the treble boost ceiling.
     std::array<float, kBands> target_rel{};
     std::array<float, kBands> base_db{};
-    float adapt_strength = 0.42f;
-    float min_db = -3.2f, max_db = 3.8f;
+    float adapt_strength = 0.25f;
+    float min_db = -2.5f, max_db = 2.0f;
+    float max_hi_db = 1.2f;        // Hard ceiling for presence (2.2-5.5k) and air (>5.5k)
     float low_trans = 0.0f;
     float hi_trans = 0.0f;
-    float side_guitar_lift = 1.0f; // Extra clarity on panned guitars (L-R) in 550..5500 Hz
-    float mid_punch_lift = 1.0f;   // Extra tightness on centered kick/bass/snare (L+R)
-    float exciter_mix = 0.0f;      // Subtle harmonic clarity sheen > 2.2 kHz
+    float side_guitar_lift = 1.0f; // Gentle clarity on panned instruments (L-R) in 550..2200 Hz
+    float mid_punch_lift = 1.0f;   // Gentle tightness on centered kick/bass (L+R)
+    float exciter_mix = 0.0f;
     switch (profile) {
         case Profile::Music:
-            target_rel = {1.8f, 1.4f, -1.6f, 1.0f, 1.2f, -0.8f};
-            base_db    = {1.1f, 1.1f, -1.4f, 1.2f, 1.8f,  1.2f};
-            adapt_strength = 0.42f;
-            min_db = -3.4f; max_db = 4.2f;
-            low_trans = 0.42f;         // Punchy kick drum & bass guitar attack
-            hi_trans = 0.40f;          // Crisp snare crack, cymbals & guitar pick snap
-            side_guitar_lift = 1.16f;  // +1.3 dB separation for wide-panned guitars
-            mid_punch_lift = 1.10f;    // +0.8 dB focus for kick, bass & lead vocal
-            exciter_mix = 0.045f;      // Studio clarity sheen without harshness
+            target_rel = {-1.0f, 1.0f, 1.5f, 2.2f, -2.2f, -3.2f};
+            base_db    = { 0.8f, 0.5f, -0.6f, 0.3f,  0.0f,  0.0f};
+            adapt_strength = 0.25f;
+            min_db = -2.5f; max_db = 2.2f; max_hi_db = 1.2f;
+            low_trans = 0.25f;         // Punchy kick drum & bass attack
+            hi_trans = 0.10f;          // Subtle transient definition without harshness
+            side_guitar_lift = 1.08f;  // +0.7 dB separation for wide-panned instruments (body band)
+            mid_punch_lift = 1.06f;    // +0.5 dB focus for kick & bass
+            exciter_mix = 0.0f;        // No odd-harmonic treble distortion
             break;
         case Profile::Movie:
-            target_rel = {2.0f, 0.6f, -1.2f, 0.9f, 0.8f, -1.5f};
-            base_db    = {1.0f, 0.4f, -1.1f, 0.9f, 1.5f,  0.7f};
-            adapt_strength = 0.36f;
-            min_db = -3.0f; max_db = 3.2f;
-            low_trans = 0.22f;
-            hi_trans = 0.20f;
-            exciter_mix = 0.02f;
+            target_rel = {-0.8f, 0.8f, 1.4f, 2.4f, -2.0f, -3.5f};
+            base_db    = { 0.8f, 0.2f, -0.6f, 0.5f,  0.2f, -0.2f};
+            adapt_strength = 0.22f;
+            min_db = -2.2f; max_db = 2.0f; max_hi_db = 1.0f;
+            low_trans = 0.15f;
+            hi_trans = 0.08f;
+            exciter_mix = 0.0f;
             break;
         case Profile::Speech:
-            target_rel = {-6.0f, 0.5f, -1.8f, 1.2f, 1.2f, -2.5f};
-            base_db    = {-3.5f, 0.2f, -2.0f, 0.9f, 2.0f, -0.5f};
-            adapt_strength = 0.42f;
-            min_db = -4.5f; max_db = 3.2f;
+            target_rel = {-6.0f, 0.5f, 0.5f, 2.5f, -1.5f, -4.5f};
+            base_db    = {-2.5f, 0.0f, -1.0f, 0.8f,  0.3f, -1.0f};
+            adapt_strength = 0.25f;
+            min_db = -3.5f; max_db = 2.0f; max_hi_db = 0.8f;
             break;
         case Profile::Game:
         default:
-            target_rel = {1.2f, 0.7f, -1.0f, 0.7f, 0.9f, -1.2f};
-            base_db    = {0.6f, 0.6f, -0.8f, 0.7f, 1.3f,  0.7f};
-            adapt_strength = 0.34f;
-            min_db = -2.8f; max_db = 3.2f;
-            low_trans = 0.25f;
-            hi_trans = 0.25f;
-            exciter_mix = 0.025f;
+            target_rel = {-1.0f, 0.8f, 1.4f, 2.2f, -2.0f, -3.2f};
+            base_db    = { 0.5f, 0.3f, -0.5f, 0.4f,  0.2f,  0.0f};
+            adapt_strength = 0.22f;
+            min_db = -2.2f; max_db = 2.0f; max_hi_db = 1.0f;
+            low_trans = 0.18f;
+            hi_trans = 0.10f;
+            exciter_mix = 0.0f;
             break;
     }
 
@@ -817,7 +820,8 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
         for (int b = 0; b < kBands; ++b) {
             const float rel_db = band_db[b] - mean_db;
             const float corr_db = base_db[b] + (target_rel[b] - rel_db) * adapt_strength;
-            const float clamped_db = std::clamp(corr_db, min_db, max_db);
+            const float hi_cap = (b >= 4) ? max_hi_db : max_db;
+            const float clamped_db = std::clamp(corr_db, min_db, hi_cap);
             target_gain[b] = std::pow(10.0f, clamped_db / 20.0f);
         }
     } else {
@@ -871,14 +875,14 @@ void SceneProcessor::process(float* left, float* right, Profile profile) {
             float br = b_right_[b][i] * g;
 
             // Mid/Side instrument separation for Music:
-            // - Bass/kick (band 0-1): tighten centered Mid punch
-            // - Guitars/instruments (band 3-4): lift Side clarity so guitars stand out clearly
+            // - Bass/kick (band 1): tighten centered Mid punch
+            // - Guitars/instruments (band 3, 550-2200 Hz): lift Side body without boosting harsh presence
             if (b == 1 && mid_punch_lift != 1.0f) {
                 const float m = 0.5f * (bl + br) * mid_punch_lift;
                 const float s = 0.5f * (bl - br);
                 bl = m + s;
                 br = m - s;
-            } else if ((b == 3 || b == 4) && side_guitar_lift != 1.0f) {
+            } else if (b == 3 && side_guitar_lift != 1.0f) {
                 const float m = 0.5f * (bl + br);
                 const float s = 0.5f * (bl - br) * side_guitar_lift;
                 bl = m + s;
@@ -975,10 +979,11 @@ void Renderer::init(float sample_rate) {
     speaker_lfe_.configure_lowpass_2nd(120.0f, sample_rate, 1);
     glasses_bass_.configure_lowpass_2nd(220.0f, sample_rate, 2);
     cinema_air_.configure_highpass_2nd(4500.0f, sample_rate, 2);
-    // Speech chain: rumble out of the way, presence lifted so consonants cut through
-    // on a phone speaker, nothing added on top.
+    // Speech chain: rumble out of the way, presence lifted for phone speakers (+4.5 dB)
+    // and gently lifted on headphones (+1.5 dB) so consonants stay clear without sibilance.
     speech_hp_.configure_highpass_2nd(95.0f, sample_rate, 2);
     speech_presence_.configure_high_shelf(2800.0f, 4.5f, sample_rate, 2);
+    speech_presence_hp_.configure_high_shelf(3000.0f, 1.5f, sample_rate, 2);
     widener_.init(sample_rate);
     upmix_.init(sample_rate);
     scene_proc_.init(sample_rate);
@@ -1000,6 +1005,9 @@ void Renderer::reset() {
     speaker_lfe_.reset();
     glasses_bass_.reset();
     cinema_air_.reset();
+    speech_hp_.reset();
+    speech_presence_.reset();
+    speech_presence_hp_.reset();
     widener_.reset();
     upmix_.reset();
     scene_proc_.reset();
@@ -1155,8 +1163,8 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
             for (int i = 0; i < kHop; ++i) {
                 float vl = (dry[i] - sep_rest[i]) * kVoiceToCentre;
                 float vr = (dry[kHop + i] - sep_rest[kHop + i]) * kVoiceToCentre;
-                float al = air_l[i] * 0.26f;
-                float ar = air_r[i] * 0.26f;
+                float al = air_l[i] * 0.10f;
+                float ar = air_r[i] * 0.10f;
                 float rl = dry[i] - vl + al;
                 float rr = dry[kHop + i] - vr + ar;
                 float amb_l = sep_rest[i] + al;
@@ -1213,7 +1221,7 @@ void Renderer::make_stereo_feeds(bool& has_lfe) {
             upmix_dialogue_delay_.process(dialogue_lfe.data(), dialogue_lfe.data(), kHop);
             for (int i = 0; i < kHop; ++i) {
                 feeds_[2 * kHop + i] += dialogue_lfe[i] * cfg.dialogue;
-                lfe_[i] = dialogue_lfe[kHop + i] + 0.14f * (fl[i] + fr[i]);
+                lfe_[i] = dialogue_lfe[kHop + i];
             }
             return;
         }
@@ -1308,12 +1316,13 @@ void Renderer::make_surround_feeds(bool& has_lfe) {
 
 void Renderer::apply_speech_eq(float* out_l, float* out_r) {
     if (profile_ != Profile::Speech) return;
+    BiquadFilter& shelf = (device_ == DeviceKind::Speakers) ? speech_presence_ : speech_presence_hp_;
     std::array<float, kHop> tmp{};
     speech_hp_.process(out_l, tmp.data(), 0, kHop);
-    speech_presence_.process(tmp.data(), out_l, 0, kHop);
+    shelf.process(tmp.data(), out_l, 0, kHop);
     std::fill(tmp.begin(), tmp.end(), 0.0f);
     speech_hp_.process(out_r, tmp.data(), 1, kHop);
-    speech_presence_.process(tmp.data(), out_r, 1, kHop);
+    shelf.process(tmp.data(), out_r, 1, kHop);
 }
 
 void Renderer::render_headphones(bool has_lfe, float* out_l, float* out_r) {

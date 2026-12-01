@@ -286,6 +286,7 @@ private:
     BiquadFilter cinema_air_;
     BiquadFilter speech_hp_;
     BiquadFilter speech_presence_;
+    BiquadFilter speech_presence_hp_;
 
     Convolver direct_;
     Convolver room_;

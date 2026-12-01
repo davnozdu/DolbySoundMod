@@ -671,11 +671,16 @@ void PipelinedVocals::note_hop(const float* stereo_in) {
 }
 
 bool PipelinedVocals::ensure_loaded(const char* model_path, bool use_npu) {
-    if (ready_.load()) return true;
+    if (ready_.load() && loaded_path_ == model_path) return true;
+    if (ready_.load() && loaded_path_ != model_path) {
+        release_for_idle();
+        failed_.store(false);
+    }
     if (failed_.load() || silent_hops_ > 0) return false;
     if (!loading_.exchange(true)) {
         // The previous worker cleared loading_ after releasing its session.
         if (thread_.joinable()) thread_.join();
+        loaded_path_ = model_path;
         {
             std::lock_guard<std::mutex> lock(lifecycle_mutex_);
             stop_requested_ = false;

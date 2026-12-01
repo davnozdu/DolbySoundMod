@@ -67,8 +67,8 @@ constexpr const char* kNames[] = {
     "neutral", "speech", "music", "metal", "rock", "jazz", "classical", "electronic", "hiphop", "error"
 };
 constexpr float kCurves[][3] = {
-    {0, 0, 0}, {-1.8f, 2, 0}, {0.3f, 0.4f, 0.3f}, {0.5f, 0.4f, -0.8f}, {0.6f, 0.9f, 0.0f},
-    {0, 0.2f, 0.8f}, {0, 0.2f, 0.5f}, {1.0f, 0.0f, 0.4f}, {1.2f, 0.4f, 0.2f}, {0, 0, 0}
+    {0, 0, 0}, {-1.5f, 1.2f, -0.3f}, {0.3f, 0.2f, 0.0f}, {0.6f, -0.6f, -1.2f}, {0.6f, 0.3f, -0.3f},
+    {0.2f, 0.2f, 0.3f}, {0.2f, 0.1f, 0.3f}, {1.2f, -0.2f, 0.2f}, {1.4f, 0.2f, 0.0f}, {0, 0, 0}
 };
 
 class Models {
@@ -600,9 +600,14 @@ struct AutoEq::Impl {
                                 ranked[2].second, ranked[2].first, kNames[static_cast<size_t>(genre)]);
 #endif
                         }
-                        if (genre != Eq::Music) known_genre = genre;
+                        if (genre != Eq::Music) {
+                            known_genre = genre;
+                        } else if (genre_passes >= kMaxGenrePasses) {
+                            // Track no longer matches a specific genre (e.g. switched to pop/other):
+                            // return to neutral music curve instead of staying stuck on the old genre.
+                            known_genre = Eq::Music;
+                        }
                         // Confident, or unsure after kMaxGenrePasses: rest until the next check.
-                        // An unsure check keeps the genre an earlier one found.
                         if (genre != Eq::Music || genre_passes >= kMaxGenrePasses) {
                             genre_rest = kRestWindows;
                             restart_genre();

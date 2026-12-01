@@ -70,6 +70,7 @@ private:
     std::thread thread_;
     std::mutex lifecycle_mutex_;
     bool stop_requested_ = false; // protected by lifecycle_mutex_
+    std::string loaded_path_;     // audio-thread only
 
     // Audio-thread only.
     int delay_hops_ = kMinDelayHops;
