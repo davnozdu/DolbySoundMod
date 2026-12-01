@@ -1377,8 +1377,12 @@ void Renderer::render_headphones(bool has_lfe, float* out_l, float* out_r) {
             room_send_[1 * kHop + i] = 0.5f * (1.05f * feeds_[1 * kHop + i] + 0.90f * feeds_[2 * kHop + i] + surr_send * feeds_[6 * kHop + i] + rear_send * feeds_[4 * kHop + i]);
         }
         room_.process(room_send_.data(), room_out_.data());
+        float room_wet = cfg.room;
+#ifdef ALLY_ENABLE_AUTO_EQ
+        room_wet *= auto_eq_.room_scale();
+#endif
         for (int i = 0; i < 2 * kHop; ++i) {
-            ears_[i] += room_out_[i] * cfg.room;
+            ears_[i] += room_out_[i] * room_wet;
         }
     }
     if (has_lfe) {

@@ -18,6 +18,9 @@ public:
     // Discard stale analysis and release the models on the analysis worker.
     void release_for_idle();
     void apply(float* left, float* right);
+    // Smoothly slewed room wet-level multiplier for the detected style (e.g. fuller hall
+    // for classical/jazz, tighter stage for metal/hiphop, dry focus for speech).
+    float room_scale() const;
     const char* profile() const;
 
 private:
