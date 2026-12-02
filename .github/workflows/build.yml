@@ -213,8 +213,10 @@ jobs:
           mapfile -t objs < <(find build_arm64 -name 'aidl_*.o' | sort)
           echo "compiled ${#objs[@]} AIDL translation units"
 
+          "$CXX" $FLAGS -O3 -fassociative-math -fno-signed-zeros -fno-trapping-math -c dsp/spatial.cpp -o build_arm64/dsp_spatial.o
+
           "$CXX" $FLAGS -shared -static-libstdc++ -Wl,--exclude-libs,ALL -Wl,-soname,liballysoundaidl.so \
-            "${objs[@]}" dsp/spatial.cpp dsp/vocals.cpp dsp/auto_eq.cpp effect/ally_effect.cpp \
+            "${objs[@]}" build_arm64/dsp_spatial.o dsp/vocals.cpp dsp/auto_eq.cpp effect/ally_effect.cpp \
             third_party/libfmq/src/EventFlag.cpp third_party/libfmq/src/FmqInternal.cpp \
             third_party/libfmq/src/ErasedMessageQueue.cpp \
             -lbinder_ndk -llog -lm -ldl \
@@ -223,7 +225,7 @@ jobs:
           # Same code, second identity: the vendor HAL loads this file by name, so its
           # soname must match the file that ends up in /odm/lib64/soundfx.
           "$CXX" $FLAGS -shared -static-libstdc++ -Wl,--exclude-libs,ALL -Wl,-soname,libOplusAudioxAidl.so \
-            "${objs[@]}" dsp/spatial.cpp dsp/vocals.cpp dsp/auto_eq.cpp effect/ally_effect.cpp \
+            "${objs[@]}" build_arm64/dsp_spatial.o dsp/vocals.cpp dsp/auto_eq.cpp effect/ally_effect.cpp \
             third_party/libfmq/src/EventFlag.cpp third_party/libfmq/src/FmqInternal.cpp \
             third_party/libfmq/src/ErasedMessageQueue.cpp \
             -lbinder_ndk -llog -lm -ldl \

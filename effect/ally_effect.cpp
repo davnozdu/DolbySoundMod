@@ -563,7 +563,7 @@ private:
             stat_buffers++;
             stat_proc_us += proc_us;
             stat_max_us = std::max(stat_max_us, proc_us);
-            if (t_end - last_stat >= std::chrono::seconds(2)) {
+            if (t_end - last_stat >= std::chrono::seconds(30)) {
                 const bool npu = renderer_.npu_active(), upmix = renderer_.upmix_active();
                 lock.unlock();
                 ALOGI("effect stats: buffers=%llu avg_proc=%lluus max_proc=%lluus "

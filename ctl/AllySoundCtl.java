@@ -64,7 +64,7 @@ public class AllySoundCtl {
     private static final long ROUTE_CONFIRM_MS = 250;
     private static final int MODELS_RESUME = 15000;
     private static final int MODELS_PAUSE = 15001;
-    private static final long ACTIVE_REFRESH_MS = 1500;
+    private static final long ACTIVE_REFRESH_MS = 4000;
     private static final long FALLBACK_IDLE_MS = 5000;
 
     private static int parseProfile(String s) {

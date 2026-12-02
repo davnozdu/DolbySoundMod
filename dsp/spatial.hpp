@@ -305,6 +305,7 @@ private:
     double clock_ = 0.0;
     double surround_seen_ = -1e9;
     bool is_surround_ = false;
+    int silent_hops_ = 0;
 
     // Residual FIFO so arbitrary Android frame counts (e.g. 192, 240, 256, 480)
     // are processed in exact kHop (128) blocks with zero artifacts.

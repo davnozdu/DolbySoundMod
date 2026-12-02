@@ -50,11 +50,10 @@ constexpr char kStyleGroups[] =
     "0000000000000000004444444444444555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555500000000000000000000000000000000000000000066666666666666666666666666333333333333333333333333300000000000000000000000000000000000000000000000000000000000000000000000000022222212212222221121212222121122121122212222221212222221222222212122212222222212221222112120400";
 static_assert(sizeof(kStyleGroups) == kStyles + 1, "one group per Discogs style");
 constexpr double kPi = 3.14159265358979323846;
-// Speech/music (YAMNet) runs every window (~1 s): films and games change between
-// dialogue, music and effects within seconds. The genre (Discogs-EffNet) only matters
-// for the music profile and changes with the track, so after a check it is reused for
-// kRestWindows music windows (~20 s); a check gives up after kMaxGenrePasses unsure passes.
-constexpr int kRestWindows = 20;
+// Speech/music (YAMNet) runs every window (~1 s) while deciding, then throttles to
+// every ~3 s during steady music so the Hexagon NPU sleeps between checks.
+// Discogs-EffNet genre check runs once per kRestWindows (~45 s) of music.
+constexpr int kRestWindows = 45;
 constexpr int kMaxGenrePasses = 4;
 // Release the ONNX sessions (and their HTP context) after this much silence or no audio.
 constexpr float kIdleReleaseSeconds = 2.0f;
@@ -621,6 +620,13 @@ struct AutoEq::Impl {
             silent_windows = audible ? 0 : silent_windows + 1;
             if (!audible && silent_windows >= idle_windows) release_models();
 
+            // During steady music (between genre checks), only wake YAMNet / HTP on
+            // every 3rd window (~3 s) instead of every 0.975 s to save battery.
+            if (audible && genre_rest > 0 && genre_wanted.load(std::memory_order_relaxed)) {
+                --genre_rest;
+                if (genre_rest % 3 != 0) continue;
+            }
+
             // Speech or music: every window (~1 s), in every profile. Films and games
             // change between dialogue, music and effects within seconds.
             Eq candidate = Eq::Neutral;
@@ -644,11 +650,11 @@ struct AutoEq::Impl {
             bool pending_genre = false;
             const bool musical = candidate >= Eq::Music && candidate < Eq::Error;
             if (!musical) {
+                genre_rest = 0;
                 restart_genre();
             } else if (!genre_wanted.load(std::memory_order_relaxed)) {
                 candidate = Eq::Music;
             } else if (genre_rest > 0) {
-                --genre_rest;
                 candidate = known_genre > Eq::Music ? known_genre : Eq::Music;
             } else {
                 if (music.size() == 4) music.pop_front();
