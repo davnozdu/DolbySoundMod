@@ -1,5 +1,7 @@
 # DolbySoundMod (KernelSU)
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=github&logoColor=white)](https://github.com/sponsors/davnozdu)
+
 Порт бинаурального 7.1 / HRTF-аудиопроцессора из Ally Sound Lab на Android в виде независимого модуля KernelSU с выбором приложений через WebUI.
 
 Тумблер «Автоэквалайзер» в WebUI включает фоновый анализ для приложений с активным профилем. На SM8850 YAMNet распознаёт речь на Hexagon с резервным выполнением на CPU. MusiCNN уточняет жанр музыки на CPU. Коррекция меняется плавно. Автоэквалайзер работает вместе с нейросетью StemgenRT и точным апмиксом 7.1. У каждой функции свой тумблер.
@@ -46,3 +48,13 @@ su -c 'touch /data/adb/allysound/enable_oplus'
 Выключить: `rm /data/adb/allysound/enable_oplus` + перезагрузка. Старый флаг `disable_oplus` тоже уважается.
 
 По умолчанию список приложений пуст. Эффект подключается к сессиям приложений, добавленных в WebUI.
+
+## Поддержать проект
+
+Проект делается один, в свободное время и бесплатно. Если он сэкономил вам время —
+можно отблагодарить:
+
+- **GitHub Sponsors**: https://github.com/sponsors/davnozdu — разово или ежемесячно
+- **PayPal**: https://paypal.me/davnozdu
+
+[![Sponsor](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=github&logoColor=white)](https://github.com/sponsors/davnozdu)
