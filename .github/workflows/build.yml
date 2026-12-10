@@ -3,6 +3,10 @@ name: Build DolbySoundMod
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - '.github/FUNDING.yml'
+      - 'LICENSE*'
   workflow_dispatch:
 
 permissions:
